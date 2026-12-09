@@ -1,0 +1,72 @@
+# Deploys site/ to the Cloudflare Pages project `aql-site`, which serves https://akasaquantlabs.com.
+#
+#   push to main      -> check, production deploy (akasaquantlabs.com), smoke test
+#   pull request      -> check (the required status check on main)
+#   manual run        -> production deploy (only from main; the environment refuses other refs)
+# PR previews are in preview.yml.
+#
+# Secrets. Anyone with write access can push a branch whose workflow does anything, and every
+# workflow on every branch can read repo-level secrets. So:
+#   - CLOUDFLARE_API_TOKEN lives ONLY as an environment secret on `production` and `preview`,
+#     and both environments accept only `main`. A workflow on any other branch can't get it.
+#   - CLOUDFLARE_ACCOUNT_ID is a plain repo variable (not sensitive).
+name: Deploy site
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "site/**"
+      - "scripts/check_site.py"
+      - ".github/workflows/deploy.yml"
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  PAGES_PROJECT: aql-site
+  WRANGLER_VERSION: "4.86.0"
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - name: Check required files and local links
+        run: python3 scripts/check_site.py
+
+  production:
+    if: github.event_name == 'push' || github.event_name == 'workflow_dispatch'
+    needs: check
+    runs-on: ubuntu-latest
+    environment:
+      name: production
+      url: https://akasaquantlabs.com
+    concurrency:
+      group: production
+      cancel-in-progress: false
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 22
+      - name: Deploy to akasaquantlabs.com
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ vars.CLOUDFLARE_ACCOUNT_ID }}
+        run: |
+          npx --yes "wrangler@${WRANGLER_VERSION}" pages deploy site \
+            --project-name "$PAGES_PROJECT" --branch main \
+            --commit-hash "$GITHUB_SHA" --commit-dirty=true
+      - name: Smoke test
+        run: |
+          sleep 10
+          for path in / /styles.css /img/logo.png; do
+            code=$(curl -s -o /dev/null -w '%{http_code}' "https://akasaquantlabs.com${path}")
+            echo "${path} -> ${code}"
+            [ "$code" = 200 ] || exit 1
+          done
+          curl -sI https://akasaquantlabs.com/ | grep -qi '^content-security-policy:' \
+            || { echo "CSP header missing: _headers not applied"; exit 1; }

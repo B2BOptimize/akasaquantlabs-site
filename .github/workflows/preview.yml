@@ -1,0 +1,63 @@
+# Preview deploy for each pull request: pr-<number>.aql-site.pages.dev (link in the run summary).
+#
+# pull_request_target runs THIS file as it is on main, so a PR can't change what runs here,
+# and the `preview` environment (which holds CLOUDFLARE_API_TOKEN) accepts only main.
+# Rules for editing this file: never execute anything from the `pr/` checkout (no scripts,
+# no npm install, no wrangler run from inside it), and keep persist-credentials: false.
+name: Preview site
+
+on:
+  pull_request_target:
+    types: [opened, synchronize, reopened]
+
+permissions:
+  contents: read
+
+env:
+  PAGES_PROJECT: aql-site
+  WRANGLER_VERSION: "4.86.0"
+
+jobs:
+  preview:
+    # Same-repo PRs only (fork PRs from strangers don't get a preview).
+    if: github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-latest
+    environment: preview
+    concurrency:
+      group: preview-${{ github.event.pull_request.number }}
+      cancel-in-progress: true
+    steps:
+      - name: Check out main (trusted tools)
+        uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - name: Check out the PR's files (data only; nothing from here is executed)
+        uses: actions/checkout@v5
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          path: pr
+          persist-credentials: false
+      - name: Check the PR's site with main's checker
+        run: python3 scripts/check_site.py pr/site
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 22
+      - name: Deploy preview
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ vars.CLOUDFLARE_ACCOUNT_ID }}
+          BRANCH: pr-${{ github.event.pull_request.number }}
+          SHA: ${{ github.event.pull_request.head.sha }}
+        run: |
+          # Run from main's checkout so no wrangler.toml / functions/ from the PR is picked up.
+          npx --yes "wrangler@${WRANGLER_VERSION}" pages deploy pr/site \
+            --project-name "$PAGES_PROJECT" --branch "$BRANCH" \
+            --commit-hash "$SHA" --commit-message "PR preview" \
+            | tee deploy.log
+          url=$(grep -oE 'https://[a-zA-Z0-9.-]+\.pages\.dev' deploy.log | tail -1 || true)
+          {
+            echo "### Preview deployed"
+            echo "- This deploy: ${url:-see log}"
+            echo "- Stable PR alias: https://${BRANCH}.${PAGES_PROJECT}.pages.dev"
+          } >> "$GITHUB_STEP_SUMMARY"
+

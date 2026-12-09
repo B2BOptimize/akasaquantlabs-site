@@ -1,0 +1,17 @@
+# Cloudflare Pages response headers for the company site (akasaquantlabs.com).
+# The site is one static page: no scripts, no forms, no third-party requests, so the
+# policy allows only its own files. docs/plans/DOMAIN_LAYOUT.md.
+
+/*
+  Strict-Transport-Security: max-age=31536000; includeSubDomains
+  X-Frame-Options: DENY
+  X-Content-Type-Options: nosniff
+  Referrer-Policy: strict-origin-when-cross-origin
+  Permissions-Policy: geolocation=(), camera=(), microphone=(), payment=()
+  Content-Security-Policy: default-src 'none'; img-src 'self'; style-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'
+
+/img/*
+  Cache-Control: public, max-age=604800
+
+/styles.css
+  Cache-Control: public, max-age=3600
